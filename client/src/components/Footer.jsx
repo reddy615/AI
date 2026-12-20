@@ -1,12 +1,6 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
 
-const socialLinks = [
-  { label: 'Twitter', href: '#' },
-  { label: 'LinkedIn', href: '#' },
-  { label: 'GitHub', href: '#' },
-]
-
 export default function Footer() {
   return (
     <footer className="border-t border-slate-800 bg-slate-950/90 backdrop-blur-xl py-12 px-4 sm:px-6 lg:px-8">
@@ -58,13 +52,6 @@ export default function Footer() {
         <div className="border-t border-slate-800 pt-8">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-slate-400 text-sm">&copy; {new Date().getFullYear()} AI Interview Platform. All rights reserved.</p>
-            <div className="flex flex-wrap gap-4">
-              {socialLinks.map((social) => (
-                <a key={social.label} href={social.href} className="text-slate-400 hover:text-cyan-400 transition text-sm">
-                  {social.label}
-                </a>
-              ))}
-            </div>
           </div>
         </div>
       </div>
