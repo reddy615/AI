@@ -46,7 +46,7 @@ export default function Navigation({ user, onLogout }) {
 
   const navItems = [
     { label: 'Dashboard', href: '/dashboard' },
-    { label: 'Features', href: '/#features' },
+    { label: 'Features', href: '/features' },
     { label: 'Resume', href: '/resume' },
     { label: 'Mock Interview', href: '/interview' },
     { label: 'Coding Lab', href: '/coding' },
@@ -56,9 +56,6 @@ export default function Navigation({ user, onLogout }) {
   const isActiveNavItem = (href) => {
     if (href === '/resume') {
       return location.pathname.startsWith('/resume')
-    }
-    if (href === '/#features') {
-      return location.pathname === '/' && location.hash === '#features'
     }
     return location.pathname === href
   }

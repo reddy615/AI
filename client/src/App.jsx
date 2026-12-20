@@ -8,6 +8,7 @@ import Home from './pages/Home'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import Dashboard from './pages/Dashboard'
+import Features from './pages/Features'
 import Profile from './pages/Profile'
 import Resume from './pages/Resume'
 import ResumeAnalytics from './pages/ResumeAnalytics'
@@ -117,6 +118,7 @@ export default function App() {
             <Route path="/login" element={!token ? <PageTransition><Login /></PageTransition> : <Navigate to="/dashboard" replace />} />
             <Route path="/register" element={!token ? <PageTransition><Register /></PageTransition> : <Navigate to="/dashboard" replace />} />
             <Route path="/dashboard" element={<ProtectedRoute><PageTransition><Dashboard /></PageTransition></ProtectedRoute>} />
+            <Route path="/features" element={<PageTransition><Features /></PageTransition>} />
             <Route path="/profile" element={<ProtectedRoute><PageTransition><Profile /></PageTransition></ProtectedRoute>} />
             <Route path="/settings" element={<ProtectedRoute><PageTransition><Profile section="settings" /></PageTransition></ProtectedRoute>} />
             <Route path="/submissions" element={<ProtectedRoute><PageTransition><Profile section="submissions" /></PageTransition></ProtectedRoute>} />
