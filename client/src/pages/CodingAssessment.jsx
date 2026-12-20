@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import Editor, { loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor'
 import api from '../api/api'
-import Skeleton from '../components/Skeleton'
+import LoadingOverlay from '../components/LoadingOverlay'
 import { useToast } from '../components/ToastProvider'
 import { motion, AnimatePresence } from 'framer-motion'
 import { 
@@ -13,7 +13,8 @@ import {
   Settings, 
   CheckCircle2,
   XCircle,
-  Terminal
+  Terminal,
+  Search
 } from 'lucide-react'
 
 // Force Monaco to load from local bundle files instead of external CDN.
@@ -52,6 +53,12 @@ export default function CodingAssessment() {
   const toast = useToast()
   const [results, setResults] = useState(null)
   const [leaderboard, setLeaderboard] = useState([])
+  const [loadError, setLoadError] = useState('')
+  const [executionError, setExecutionError] = useState('')
+  const [activeTab, setActiveTab] = useState('description') // description, submissions, solution
+  const [consoleOpen, setConsoleOpen] = useState(true)
+  const [searchTerm, setSearchTerm] = useState('')
+  const [filterDifficulty, setFilterDifficulty] = useState('all')
 
   // Timer Logic
   useEffect(() => {
@@ -69,6 +76,7 @@ export default function CodingAssessment() {
 
   const loadChallenges = useCallback(async () => {
     setLoading(true)
+    setLoadError('')
     try {
       const [challengeResponse, leaderboardResponse] = await Promise.all([
         api.get('/api/coding/challenges?limit=12'),
@@ -81,7 +89,9 @@ export default function CodingAssessment() {
       setChallenges(challengeList)
       setLeaderboard(leaderboardList)
     } catch (error) {
-      toast.error('Failed to load challenges')
+      const message = error.response?.data?.message || 'Unable to load Coding Lab data. Please try again.'
+      setLoadError(message)
+      toast.error(message)
     } finally {
       setLoading(false)
     }
@@ -93,17 +103,22 @@ export default function CodingAssessment() {
 
   const startChallenge = async (challengeId) => {
     setLoading(true)
+    setLoadError('')
     try {
       const response = await api.get(`/api/coding/challenges/${challengeId}`)
       const selected = response.data.data?.challenge || response.data.challenge
+      if (!selected) throw new Error('Challenge details were not returned by the server.')
       setChallenge(selected)
       setLanguage(normalizeLanguage(selected?.language))
       setSourceCode(selected?.starterCode || '// Write your solution here\nfunction solve(input) {\n  return input;\n}\n')
       setResults(null)
+      setExecutionError('')
       setTimeRemaining((selected.timeLimitMinutes || 30) * 60)
       setView('workspace')
     } catch (error) {
-      toast.error('Failed to load challenge details')
+      const message = error.response?.data?.message || error.message || 'Unable to load challenge details. Please try again.'
+      setLoadError(message)
+      toast.error(message)
     } finally {
       setLoading(false)
     }
@@ -111,6 +126,7 @@ export default function CodingAssessment() {
 
   const handleSubmit = async (isSubmission = false) => {
     setSubmitting(true)
+    setExecutionError('')
     try {
       const response = await api.post('/api/coding/run', {
         challengeId: challenge._id,
@@ -124,7 +140,9 @@ export default function CodingAssessment() {
         toast.success(`Submission ${payload.status.toUpperCase()}! Score: ${payload.score}`)
       }
     } catch (error) {
-      toast.error('Execution failed. Check your internet connection.')
+      const message = error.response?.data?.message || 'Code execution failed. Please try again.'
+      setExecutionError(message)
+      toast.error(message)
     } finally {
       setSubmitting(false)
     }
@@ -168,6 +186,12 @@ export default function CodingAssessment() {
       </div>
 
       <div className="grid gap-4">
+        {loadError && (
+          <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+            <p>{loadError}</p>
+            <button onClick={loadChallenges} className="mt-2 font-semibold underline">Try again</button>
+          </div>
+        )}
         {filteredChallenges.map(c => (
           <button
             key={c._id}
@@ -207,14 +231,15 @@ export default function CodingAssessment() {
             </div>
           </button>
         ))}
+        {!loadError && filteredChallenges.length === 0 && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-500">
+            {challenges.length === 0 ? 'No coding challenges are available yet.' : 'No challenges match your search and filters.'}
+          </div>
+        )}
       </div>
     </motion.div>
   )
 
-  const [activeTab, setActiveTab] = useState('description') // description, submissions, solution
-  const [consoleOpen, setConsoleOpen] = useState(true)
-  const [searchTerm, setSearchTerm] = useState('')
-  const [filterDifficulty, setFilterDifficulty] = useState('all')
   const renderWorkspace = () => (
     <div className="h-screen flex flex-col bg-[#1e1e1e] text-white overflow-hidden">
       {/* Workspace Header */}
@@ -358,7 +383,11 @@ export default function CodingAssessment() {
             </button>
 
             <div className="flex-1 overflow-y-auto p-6 bg-[#1a1a1a]">
-              {results ? (
+              {executionError ? (
+                <div role="alert" className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-4 text-sm text-rose-300">
+                  {executionError}
+                </div>
+              ) : results ? (
                 <div className="space-y-6">
                   <div className="flex items-center justify-between">
                     <div className={`text-xl font-bold flex items-center gap-2 ${
