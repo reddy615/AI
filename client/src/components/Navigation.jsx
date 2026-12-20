@@ -1,12 +1,13 @@
-import React, { useState, useEffect } from 'react'
-import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { Menu, X, LogOut } from 'lucide-react'
+import React, { useState, useEffect, useRef } from 'react'
+import { Link, useLocation } from 'react-router-dom'
+import { ChevronDown, CircleUserRound, Code2, LogOut, Menu, Settings, UserRound, X } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 
 export default function Navigation({ user, onLogout }) {
   const [isOpen, setIsOpen] = useState(false)
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
-  const navigate = useNavigate()
+  const profileMenuRef = useRef(null)
   const location = useLocation()
 
   useEffect(() => {
@@ -17,7 +18,28 @@ export default function Navigation({ user, onLogout }) {
     return () => window.removeEventListener('scroll', handleScroll)
   }, [])
 
+  useEffect(() => {
+    if (!profileMenuOpen) return undefined
+
+    const handlePointerDown = (event) => {
+      if (!profileMenuRef.current?.contains(event.target)) {
+        setProfileMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setProfileMenuOpen(false)
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [profileMenuOpen])
+
   const handleLogout = () => {
+    setProfileMenuOpen(false)
     onLogout()
     setIsOpen(false)
   }
@@ -51,6 +73,19 @@ export default function Navigation({ user, onLogout }) {
   const handleNavClick = () => {
     setIsOpen(false)
   }
+
+  const profileItems = [
+    { label: 'My Profile', href: '/profile', icon: UserRound },
+    { label: 'Account Settings', href: '/settings', icon: Settings },
+    { label: 'My Submissions', href: '/submissions', icon: Code2 },
+  ]
+  const initials = String(user?.name || 'U')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('')
+  const avatarUrl = user?.profilePictureUrl || user?.avatarUrl || user?.picture
 
   return (
     <>
@@ -98,24 +133,75 @@ export default function Navigation({ user, onLogout }) {
             {/* Right side buttons */}
             <div className="flex items-center gap-4">
               {user ? (
-                <>
-                  <Link
-                    to="/dashboard"
-                    className="hidden text-sm font-medium text-slate-300 transition hover:text-cyan-400 sm:inline"
-                  >
-                    {user.name}
-                  </Link>
+                <div ref={profileMenuRef} className="relative">
                   <motion.button
                     type="button"
-                    onClick={handleLogout}
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    className="hidden rounded-lg bg-red-500/20 border border-red-500/30 px-4 py-2 text-sm font-medium text-red-400 transition hover:bg-red-500/30 sm:flex items-center gap-2"
+                    aria-label="Open profile menu"
+                    aria-haspopup="menu"
+                    aria-expanded={profileMenuOpen}
+                    onClick={() => setProfileMenuOpen((open) => !open)}
+                    whileHover={{ y: -1 }}
+                    whileTap={{ scale: 0.98 }}
+                    className="flex max-w-[190px] items-center gap-2 rounded-full border border-white/10 bg-white/5 py-1.5 pl-1.5 pr-2.5 text-left text-slate-100 transition hover:border-cyan-400/40 hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-cyan-400/60"
                   >
-                    <LogOut width={16} />
-                    Logout
+                    <span className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-cyan-400 to-blue-600 text-xs font-bold text-white ring-2 ring-white/10">
+                      {initials || <CircleUserRound className="h-5 w-5" />}
+                      {avatarUrl && <img src={avatarUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />}
+                    </span>
+                    <span className="hidden truncate text-sm font-semibold sm:block">{user.name || 'Account'}</span>
+                    <ChevronDown className={`hidden h-4 w-4 shrink-0 text-slate-400 transition sm:block ${profileMenuOpen ? 'rotate-180' : ''}`} />
                   </motion.button>
-                </>
+
+                  <AnimatePresence>
+                    {profileMenuOpen && (
+                      <motion.div
+                        role="menu"
+                        aria-label="Profile menu"
+                        initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 8, scale: 0.98 }}
+                        transition={{ duration: 0.16 }}
+                        className="absolute right-0 top-full z-[60] mt-3 w-72 origin-top-right overflow-hidden rounded-2xl border border-white/10 bg-slate-900 p-2 shadow-2xl shadow-black/40"
+                      >
+                        <div className="flex items-center gap-3 border-b border-white/10 px-3 py-3">
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-cyan-400 to-blue-600 text-sm font-bold text-white">
+                            {initials || <CircleUserRound className="h-5 w-5" />}
+                            {avatarUrl && <img src={avatarUrl} alt="" className="h-full w-full object-cover" />}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block truncate text-sm font-semibold text-white">{user.name || 'Account'}</span>
+                            <span className="block truncate text-xs text-slate-400">{user.email}</span>
+                          </span>
+                        </div>
+                        <div className="py-2">
+                          {profileItems.map(({ label, href, icon: Icon }) => (
+                            <Link
+                              key={href}
+                              role="menuitem"
+                              to={href}
+                              onClick={() => setProfileMenuOpen(false)}
+                              className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-cyan-300 focus:bg-white/5 focus:outline-none"
+                            >
+                              <Icon className="h-4 w-4 text-slate-400" />
+                              {label}
+                            </Link>
+                          ))}
+                        </div>
+                        <div className="border-t border-white/10 pt-2">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={handleLogout}
+                            className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-rose-300 transition hover:bg-rose-500/10 focus:bg-rose-500/10 focus:outline-none"
+                          >
+                            <LogOut className="h-4 w-4" />
+                            Logout
+                          </button>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               ) : (
                 <>
                   <Link
@@ -177,23 +263,8 @@ export default function Navigation({ user, onLogout }) {
                   </Link>
                 </motion.div>
               ))}
-              <div className="border-t border-slate-800 pt-4 mt-4">
-                {user ? (
-                  <>
-                    <div className="px-4 py-2 text-sm text-slate-400">{user.name}</div>
-                    <motion.button
-                      type="button"
-                      onClick={handleLogout}
-                      className="w-full rounded-lg bg-red-500/20 border border-red-500/30 px-4 py-2 text-sm font-medium text-red-400 transition hover:bg-red-500/30 flex items-center justify-center gap-2 mt-2"
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.98 }}
-                    >
-                      <LogOut width={16} />
-                      Logout
-                    </motion.button>
-                  </>
-                ) : (
-                  <>
+              {!user && (
+                <div className="border-t border-slate-800 pt-4 mt-4">
                     <Link
                       to="/login"
                       onClick={() => setIsOpen(false)}
@@ -208,9 +279,8 @@ export default function Navigation({ user, onLogout }) {
                     >
                       Get Started
                     </Link>
-                  </>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           </motion.div>
         )}

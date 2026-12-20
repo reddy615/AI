@@ -6,7 +6,7 @@ export default function ProtectedRoute({ children, roles }) {
   const token = useSelector((s) => s.auth.token)
   const user = useSelector((s) => s.auth.user)
 
-  if (!token) return <Navigate to="/" replace />
+  if (!token) return <Navigate to="/login" replace />
 
   if (Array.isArray(roles) && roles.length) {
     if (!user || !roles.includes(user.role)) {

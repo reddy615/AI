@@ -79,6 +79,18 @@ exports.getProfile = asyncHandler(async (req, res) => {
   return res.apiSuccess({ user: serializeUserProfile(user) }, 'Profile loaded');
 });
 
+exports.updateProfile = asyncHandler(async (req, res) => {
+  const user = await findDatabaseUser(req, { includePassword: true });
+  if (!user) {
+    return sendError(res, 'Database unavailable', 503);
+  }
+
+  user.name = req.body.name;
+  await user.save();
+
+  return res.apiSuccess({ user: serializeUserProfile(user) }, 'Profile updated');
+});
+
 exports.getAssessmentAccess = asyncHandler(async (req, res) => {
   let user;
 

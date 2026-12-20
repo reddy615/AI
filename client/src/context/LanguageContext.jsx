@@ -17,8 +17,10 @@ export function LanguageProvider({ children }) {
 
     try {
       await api.put('/api/profile/preferences', { preferredLanguage: nextLanguage })
+      return true
     } catch (error) {
       console.error(error)
+      return false
     }
   }
 

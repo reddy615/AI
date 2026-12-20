@@ -37,6 +37,7 @@ function serializeUserProfile(user) {
     name: plainUser.name,
     email: plainUser.email,
     role: plainUser.role,
+    createdAt: plainUser.createdAt || null,
     preferredLanguage: plainUser.preferredLanguage || 'en',
     isActive: plainUser.isActive,
     assessmentAccess: normalizeAssessmentAccess(plainUser.assessmentAccess),

@@ -8,6 +8,7 @@ import Home from './pages/Home'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import Dashboard from './pages/Dashboard'
+import Profile from './pages/Profile'
 import Resume from './pages/Resume'
 import ResumeAnalytics from './pages/ResumeAnalytics'
 import Quiz from './pages/Quiz'
@@ -71,9 +72,15 @@ export default function App() {
     loadUser()
   }, [dispatch, token])
 
-  const handleLogout = () => {
-    dispatch(clearAuth())
-    navigate('/', { replace: true })
+  const handleLogout = async () => {
+    try {
+      await api.post('/api/auth/logout')
+    } catch (error) {
+      console.error('[App] logout request failed:', error.message)
+    } finally {
+      dispatch(clearAuth())
+      navigate('/login', { replace: true })
+    }
   }
 
   if (loading) {
@@ -110,6 +117,9 @@ export default function App() {
             <Route path="/login" element={!token ? <PageTransition><Login /></PageTransition> : <Navigate to="/dashboard" replace />} />
             <Route path="/register" element={!token ? <PageTransition><Register /></PageTransition> : <Navigate to="/dashboard" replace />} />
             <Route path="/dashboard" element={<ProtectedRoute><PageTransition><Dashboard /></PageTransition></ProtectedRoute>} />
+            <Route path="/profile" element={<ProtectedRoute><PageTransition><Profile /></PageTransition></ProtectedRoute>} />
+            <Route path="/settings" element={<ProtectedRoute><PageTransition><Profile section="settings" /></PageTransition></ProtectedRoute>} />
+            <Route path="/submissions" element={<ProtectedRoute><PageTransition><Profile section="submissions" /></PageTransition></ProtectedRoute>} />
             <Route path="/resume" element={<ProtectedRoute><PageTransition><Resume /></PageTransition></ProtectedRoute>} />
             <Route path="/resume/analytics" element={<ProtectedRoute><PageTransition><ResumeAnalytics /></PageTransition></ProtectedRoute>} />
             <Route path="/growth" element={<ProtectedRoute><PageTransition><GrowthDashboard /></PageTransition></ProtectedRoute>} />

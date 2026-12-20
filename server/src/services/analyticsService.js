@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Attempt = require('../models/Attempt');
 const CodingAttempt = require('../models/CodingAttempt');
+const { localCodingAttempts, getLocalCodingChallengeById } = require('../config/localCodingStore');
 const { localQuizAttemptStore } = require('../config/localQuizStore');
 const {
   aggregateTopicAnalytics,
@@ -22,6 +23,14 @@ async function getUserAnalytics(userId) {
       CodingAttempt.find({ user: userId }).populate('challenge').sort({ createdAt: -1 }).lean(),
     ]);
   }
+
+  const localCodingHistory = localCodingAttempts
+    .filter((attempt) => String(attempt.user) === String(userId))
+    .map((attempt) => ({
+      ...attempt,
+      challenge: getLocalCodingChallengeById(attempt.challenge),
+    }));
+  codingAttempts = [...codingAttempts, ...localCodingHistory];
 
   const localQuizAttempts = Array.from(localQuizAttemptStore.values())
     .filter((attempt) => String(attempt.user || attempt.userId) === String(userId));

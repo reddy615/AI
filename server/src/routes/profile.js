@@ -1,10 +1,13 @@
 const express = require('express');
 const router = express.Router();
 const multer = require('multer');
+const validateRequest = require('../middleware/validate');
 const auth = require('../middleware/auth');
+const { body } = require('express-validator');
 const {
   uploadResume,
   getProfile,
+  updateProfile,
   getAssessmentAccess,
   updatePreferences,
   deleteResume,
@@ -25,6 +28,13 @@ const upload = multer({
 });
 
 router.get('/', auth, getProfile);
+router.patch(
+  '/',
+  auth,
+  body('name').isString().withMessage('Name must be text').trim().notEmpty().withMessage('Name is required').isLength({ max: 80 }).withMessage('Name must be 80 characters or fewer'),
+  validateRequest,
+  updateProfile,
+);
 router.get('/assessment-access', auth, getAssessmentAccess);
 router.put('/preferences', auth, updatePreferences);
 router.post('/resume', auth, upload.single('resume'), uploadResume);
