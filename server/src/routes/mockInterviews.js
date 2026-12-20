@@ -18,10 +18,25 @@ router.post(
   mockInterviewController.startSession,
 );
 router.get('/', auth, mockInterviewController.listSessions);
-router.get('/:id', auth, [param('id').isMongoId()], validateRequest, mockInterviewController.getSession);
-router.post('/:id/end', auth, requireAssessmentAccess('mockInterview'), [param('id').isMongoId()], validateRequest, mockInterviewController.endSession);
-router.post('/:sessionId/transcribe', auth, requireAssessmentAccess('mockInterview'), upload.single('audio'), mockInterviewController.transcribeAudio);
-router.post('/:sessionId/transcript', auth, requireAssessmentAccess('mockInterview'), mockInterviewController.processTranscript);
+router.get('/:id', auth, [param('id').isString().notEmpty()], validateRequest, mockInterviewController.getSession);
+router.post('/:id/end', auth, requireAssessmentAccess('mockInterview'), [param('id').isString().notEmpty()], validateRequest, mockInterviewController.endSession);
+router.post(
+  '/:sessionId/transcribe',
+  auth,
+  requireAssessmentAccess('mockInterview'),
+  upload.single('audio'),
+  [body('answerId').optional({ checkFalsy: true }).isUUID(), body('questionId').optional().isString(), body('transcript').optional().isString(), body('durationMs').optional().isNumeric()],
+  validateRequest,
+  mockInterviewController.transcribeAudio,
+);
+router.post(
+  '/:sessionId/transcript',
+  auth,
+  requireAssessmentAccess('mockInterview'),
+  [body('answerId').optional({ checkFalsy: true }).isUUID(), body('transcript').optional().isString(), body('questionId').optional().isString()],
+  validateRequest,
+  mockInterviewController.processTranscript,
+);
 router.post('/:sessionId/camera', auth, requireAssessmentAccess('mockInterview'), mockInterviewController.recordCameraMetrics);
 
 module.exports = router;

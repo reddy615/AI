@@ -14,6 +14,7 @@ import {
   isFaceApiReady,
 } from '../services/faceApiService'
 import { getApiBaseUrl } from '../utils/runtimeConfig'
+import { cleanupInterviewMedia } from '../utils/interviewMediaCleanup.mjs'
 
 const interviewTypes = [
   { value: 'hr', label: 'HR' },
@@ -29,6 +30,14 @@ function clamp(value, min = 0, max = 100) {
 
 function getWebSpeechRecognition() {
   return window.SpeechRecognition || window.webkitSpeechRecognition || null
+}
+
+function createAnswerId() {
+  if (window.crypto?.randomUUID) return window.crypto.randomUUID()
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (character) => {
+    const random = Math.floor(Math.random() * 16)
+    return (character === 'x' ? random : (random & 0x3) | 0x8).toString(16)
+  })
 }
 
 export default function MockInterview() {
@@ -51,7 +60,10 @@ export default function MockInterview() {
   const [feedBackItems, setFeedBackItems] = useState([])
   const [audioStatus, setAudioStatus] = useState('Idle')
   const [isRecording, setIsRecording] = useState(false)
+  const [isSubmittingAnswer, setIsSubmittingAnswer] = useState(false)
   const [sessionEnded, setSessionEnded] = useState(false)
+  const [sessionEnding, setSessionEnding] = useState(false)
+  const [mediaStopped, setMediaStopped] = useState(false)
   const [endedSession, setEndedSession] = useState(null)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [assistantNote, setAssistantNote] = useState('Start an interview to hear the AI interviewer ask your first question.')
@@ -66,8 +78,39 @@ export default function MockInterview() {
   const speechRecognitionRef = useRef(null)
   const elapsedIntervalRef = useRef(null)
   const cameraLoopRef = useRef(null)
+  const recordingStateRef = useRef(null)
+  const answerSubmissionRef = useRef(false)
+  const endingRef = useRef(false)
+  const microphoneCleanupRef = useRef(null)
+  const componentActiveRef = useRef(true)
+  const sessionEndedRef = useRef(false)
   const modelsReadyRef = useRef(false)
   const interviewStartedAtRef = useRef(null)
+
+  const cleanupMedia = useCallback(() => {
+    if (recordingStateRef.current) recordingStateRef.current.discardUpload = true
+    microphoneCleanupRef.current?.()
+    cleanupInterviewMedia({
+      streams: [cameraStreamRef.current, audioStreamRef.current],
+      recorder: mediaRecorderRef.current,
+      recognition: speechRecognitionRef.current,
+      timers: [elapsedIntervalRef.current, cameraLoopRef.current],
+      videoElement: videoRef.current,
+      socket: socketRef.current,
+      speechSynthesis: window.speechSynthesis,
+    })
+    cameraStreamRef.current = null
+    audioStreamRef.current = null
+    mediaRecorderRef.current = null
+    speechRecognitionRef.current = null
+    elapsedIntervalRef.current = null
+    cameraLoopRef.current = null
+    socketRef.current = null
+  }, [])
+
+  const registerMicrophoneCleanup = useCallback((cleanup) => {
+    microphoneCleanupRef.current = cleanup
+  }, [])
 
   const speakQuestion = useCallback((questionText) => {
     if (!questionText || !window.speechSynthesis) return
@@ -91,10 +134,17 @@ export default function MockInterview() {
 
   const stopRecording = useCallback(() => {
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop()
+      try {
+        answerSubmissionRef.current = true
+        mediaRecorderRef.current.stop()
+        setAudioStatus('Processing answer...')
+      } catch (error) {
+        answerSubmissionRef.current = false
+        console.error('[mock-interview:recording] unable to stop recorder', error)
+        setAudioStatus('Unable to stop recording')
+      }
     }
     setIsRecording(false)
-    setAudioStatus('Processing answer...')
     stopSpeechRecognition()
   }, [stopSpeechRecognition])
 
@@ -108,7 +158,12 @@ export default function MockInterview() {
     setCameraFeedback([])
     setAudioStatus('Idle')
     setIsRecording(false)
+    setIsSubmittingAnswer(false)
     setSessionEnded(false)
+    setSessionEnding(false)
+    setMediaStopped(false)
+    sessionEndedRef.current = false
+    endingRef.current = false
     setEndedSession(null)
     setAssistantNote('Start an interview to hear the AI interviewer ask your first question.')
   }, [])
@@ -131,6 +186,7 @@ export default function MockInterview() {
     })
 
     socket.on('interview:session', ({ session: liveSession, currentQuestion: nextQuestion, scores: nextScores, metrics: nextMetrics }) => {
+      if (!componentActiveRef.current || sessionEndedRef.current) return
       setSession(liveSession)
       setCurrentQuestion(nextQuestion)
       setScores(nextScores || liveSession?.scores || {})
@@ -138,29 +194,8 @@ export default function MockInterview() {
       setAssistantNote(nextQuestion?.question || 'AI interviewer is preparing the next question.')
     })
 
-    socket.on('interview:feedback', ({ evaluation, followUps: nextFollowUps, scores: nextScores, metrics: nextMetrics }) => {
-      if (evaluation?.summary) {
-        setRealTimeStatus(evaluation.summary)
-      }
-      if (Array.isArray(nextFollowUps)) {
-        setFollowUps(nextFollowUps)
-      }
-      if (nextScores) {
-        setScores(nextScores)
-      }
-      if (nextMetrics) {
-        setMetrics(nextMetrics)
-      }
-      setFeedBackItems((current) => [...current, ...(evaluation?.feedback || [])].slice(-8))
-    })
-
-    socket.on('interview:question', ({ currentQuestion: nextQuestion }) => {
-      setCurrentQuestion(nextQuestion)
-      setAssistantNote(nextQuestion?.question || 'Waiting for the next AI interviewer question.')
-      speakQuestion(nextQuestion?.question)
-    })
-
     socket.on('interview:camera-feedback', ({ metrics: nextMetrics, scores: nextScores, summary }) => {
+      if (!componentActiveRef.current || sessionEndedRef.current) return
       if (nextMetrics) {
         setCameraMetrics(nextMetrics)
         setCameraFeedback(nextMetrics.feedback || [])
@@ -172,31 +207,24 @@ export default function MockInterview() {
       }
     })
 
-    socket.on('interview:audio-feedback', ({ metrics: nextMetrics, scores: nextScores, summary }) => {
-      if (nextScores) setScores(nextScores)
-      if (summary) setMetrics(summary)
-      if (nextMetrics?.[0]) {
-        setTranscript((current) => current || nextMetrics[0].transcript || '')
-        setAudioStatus(`Audio analyzed at ${nextMetrics[0].wordsPerMinute || 0} wpm`)
-      }
-    })
-
     socket.on('interview:ended', ({ session: completedSession }) => {
+      sessionEndedRef.current = true
+      cleanupMedia()
       setSessionEnded(true)
       setEndedSession(completedSession)
       setSession(completedSession)
       setScores(completedSession?.scores || {})
       setMetrics(completedSession?.metrics || {})
       setAssistantNote('Interview finished. Review the score summary and feedback below.')
-      stopRecording()
     })
 
     socket.on('interview:error', ({ message }) => {
+      if (!componentActiveRef.current || sessionEndedRef.current) return
       setAssistantNote(message || 'Socket error')
     })
 
     socketRef.current = socket
-  }, [speakQuestion, stopRecording])
+  }, [cleanupMedia])
 
   const loadFaceModels = useCallback(async () => {
     setLoadingModels(true)
@@ -228,14 +256,30 @@ export default function MockInterview() {
     }
 
     const videoStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+    if (!componentActiveRef.current || sessionEndedRef.current) {
+      videoStream.getTracks().forEach((track) => track.stop())
+      throw new Error('Interview ended before camera access completed')
+    }
     cameraStreamRef.current = videoStream
     if (videoRef.current) {
       videoRef.current.srcObject = videoStream
-      await videoRef.current.play()
+      try {
+        await videoRef.current.play()
+      } catch (error) {
+        videoStream.getTracks().forEach((track) => track.stop())
+        cameraStreamRef.current = null
+        videoRef.current.srcObject = null
+        throw error
+      }
     }
 
     try {
-      audioStreamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      if (!componentActiveRef.current || sessionEndedRef.current) {
+        audioStream.getTracks().forEach((track) => track.stop())
+      } else {
+        audioStreamRef.current = audioStream
+      }
     } catch (audioError) {
       audioStreamRef.current = null
       console.warn('[mock-interview:camera] microphone unavailable', audioError)
@@ -249,27 +293,10 @@ export default function MockInterview() {
     return { videoStream, audioStream: audioStreamRef.current }
   }, [])
 
-  const stopCamera = useCallback(() => {
-    if (cameraLoopRef.current) {
-      clearInterval(cameraLoopRef.current)
-      cameraLoopRef.current = null
-    }
-    if (cameraStreamRef.current) {
-      cameraStreamRef.current.getTracks().forEach((track) => track.stop())
-      cameraStreamRef.current = null
-    }
-    if (audioStreamRef.current) {
-      audioStreamRef.current.getTracks().forEach((track) => track.stop())
-      audioStreamRef.current = null
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null
-    }
-  }, [])
-
   const analyzeFrame = useCallback(async () => {
     if (!videoRef.current) return
     const nextMetrics = await analyzeFaceFrame(videoRef.current, { averageSpeechRate: metrics.averageSpeechRate })
+    if (!componentActiveRef.current || sessionEndedRef.current) return
     modelsReadyRef.current = Boolean(isFaceApiReady())
     setModelState(nextMetrics.modelState || getFaceApiModelState())
     setModelStatus(nextMetrics.modelState?.message || (nextMetrics.modelState?.loaded ? 'vision models ready' : 'heuristic vision mode'))
@@ -294,132 +321,200 @@ export default function MockInterview() {
     recognition.interimResults = true
     recognition.lang = 'en-US'
     recognition.onresult = (event) => {
+      if (!componentActiveRef.current || sessionEndedRef.current) return
       const transcriptText = Array.from(event.results)
         .map((result) => result[0]?.transcript || '')
         .join(' ')
       setLiveTranscript(transcriptText)
     }
     recognition.onerror = (event) => {
-      console.error('Speech recognition error', event)
+      if (componentActiveRef.current && !sessionEndedRef.current) console.error('Speech recognition error', event)
     }
     recognition.start()
     speechRecognitionRef.current = recognition
     return recognition
   }, [])
 
+  const applyAnswerResult = useCallback((payload, audio = false) => {
+    if (!componentActiveRef.current || sessionEndedRef.current) return
+    const updatedSession = payload.session
+    if (updatedSession) {
+      setSession(updatedSession)
+      setScores(updatedSession.scores || {})
+      setMetrics(updatedSession.metrics || {})
+    }
+    const nextQuestion = payload.currentQuestion
+      || updatedSession?.questions?.[updatedSession.currentQuestionIndex]
+      || null
+    setCurrentQuestion(nextQuestion)
+    if (payload.transcript != null) setTranscript(payload.transcript)
+    setLiveTranscript('')
+    setDraftTranscript('')
+    if (payload.evaluation) {
+      setRealTimeStatus(payload.evaluation.summary || 'Answer evaluated.')
+      setFollowUps(payload.followUps || [])
+      setFeedBackItems((current) => [...current, ...(payload.evaluation.feedback || [])].slice(-8))
+      setAssistantNote('Your answer was evaluated. Continue with the next question or review the follow-up prompts.')
+    }
+    if (audio) {
+      setAudioStatus(`Transcript ready (${payload.speechMetrics?.wordsPerMinute || 0} wpm)`)
+    }
+  }, [])
+
   const startRecording = useCallback(async () => {
-    if (!session?._id) return
-    if (!cameraStreamRef.current) {
-      await initCamera()
-    }
+    if (!session?._id || !componentActiveRef.current || sessionEndedRef.current || mediaStopped) return
+    if (answerSubmissionRef.current) return
 
-    if (!audioStreamRef.current) {
-      try {
-        audioStreamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-      } catch (audioError) {
-        console.warn('[mock-interview:camera] microphone unavailable for recording', audioError)
+    try {
+      if (!audioStreamRef.current) {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone access is not available in this browser')
+        const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+        if (!componentActiveRef.current || sessionEndedRef.current) {
+          audioStream.getTracks().forEach((track) => track.stop())
+          return
+        }
+        audioStreamRef.current = audioStream
       }
-    }
 
-    const audioTrack = audioStreamRef.current?.getAudioTracks?.()[0]
-    if (!audioTrack) {
-      setAudioStatus('Microphone unavailable')
-      return
-    }
+      const audioTrack = audioStreamRef.current?.getAudioTracks?.()[0]
+      if (!audioTrack) {
+        setAudioStatus('Microphone unavailable')
+        return
+      }
 
-    recordedChunksRef.current = []
-    const recordingStream = new MediaStream([audioTrack])
-    const recorder = new MediaRecorder(recordingStream, { mimeType: 'audio/webm' })
-    recorder.ondataavailable = (event) => {
-      if (event.data?.size) recordedChunksRef.current.push(event.data)
-    }
-    recorder.onstop = async () => {
-      const blob = new Blob(recordedChunksRef.current, { type: 'audio/webm' })
-      const formData = new FormData()
-      formData.append('audio', blob, 'answer.webm')
-      formData.append('durationMs', String(Math.max(1000, elapsedSeconds * 1000)))
-      formData.append('transcript', liveTranscript || transcript)
+      recordedChunksRef.current = []
+      const recordingStream = new MediaStream([audioTrack])
+      const recorder = new MediaRecorder(recordingStream, { mimeType: 'audio/webm' })
+      const recordingState = {
+        answerId: createAnswerId(),
+        discardUpload: false,
+        startedAt: Date.now(),
+        sessionId: session._id,
+        questionId: currentQuestion?.id,
+      }
+      recordingStateRef.current = recordingState
+      recorder.ondataavailable = (event) => {
+        if (event.data?.size) recordedChunksRef.current.push(event.data)
+      }
+      recorder.onstop = async () => {
+        if (recordingState.discardUpload) return
+        if (recordingStateRef.current === recordingState) recordingStateRef.current = null
+        if (mediaRecorderRef.current === recorder) mediaRecorderRef.current = null
+        answerSubmissionRef.current = true
+        setIsSubmittingAnswer(true)
+        const blob = new Blob(recordedChunksRef.current, { type: 'audio/webm' })
+        const formData = new FormData()
+        formData.append('audio', blob, 'answer.webm')
+        formData.append('answerId', recordingState.answerId)
+        formData.append('questionId', recordingState.questionId || '')
+        formData.append('durationMs', String(Math.max(1000, Date.now() - recordingState.startedAt)))
+        formData.append('transcript', liveTranscript || transcript)
 
-      setAudioStatus('Transcribing answer…')
+        setAudioStatus('Transcribing answer...')
+        try {
+          const response = await api.post(`/api/mock-interviews/${recordingState.sessionId}/transcribe`, formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+          })
+          const payload = response.data.data || response.data
+          applyAnswerResult(payload, true)
+        } catch (error) {
+          console.error(error)
+          if (componentActiveRef.current) setAudioStatus('Failed to transcribe answer')
+        } finally {
+          answerSubmissionRef.current = false
+          if (componentActiveRef.current) setIsSubmittingAnswer(false)
+        }
+      }
+
+      recorder.start()
+      mediaRecorderRef.current = recorder
+      setIsRecording(true)
+      setAudioStatus('Recording answer...')
       try {
-        const response = await api.post(`/api/mock-interviews/${session._id}/transcribe`, formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        })
-        const payload = response.data.data || response.data
-        const nextTranscript = payload.transcript || liveTranscript || transcript
-        setTranscript(nextTranscript)
-        setAudioStatus(`Transcript ready (${payload.speechMetrics?.wordsPerMinute || 0} wpm)`)
-        socketRef.current?.emit('interview:audio-metrics', { sessionId: session._id, metrics: payload.speechMetrics ? [payload.speechMetrics] : [] })
-        socketRef.current?.emit('interview:transcript', {
-          sessionId: session._id,
-          transcript: nextTranscript,
-          questionId: currentQuestion?.id,
-          cameraMetrics,
-        })
+        startSpeechRecognition()
       } catch (error) {
-        console.error(error)
-        setAudioStatus('Failed to transcribe answer')
+        console.warn('[mock-interview:recording] speech recognition unavailable', error)
       }
+    } catch (error) {
+      console.error('[mock-interview:recording] unable to start', error)
+      if (componentActiveRef.current) {
+        setAudioStatus('Microphone unavailable')
+        toast.error(error.message || 'Unable to start microphone recording.')
+      }
+      stopSpeechRecognition()
     }
+  }, [applyAnswerResult, currentQuestion?.id, liveTranscript, mediaStopped, session, startSpeechRecognition, stopSpeechRecognition, toast, transcript])
 
-    recorder.start()
-    mediaRecorderRef.current = recorder
-    setIsRecording(true)
-    setAudioStatus('Recording answer...')
-    startSpeechRecognition()
-  }, [cameraMetrics, currentQuestion?.id, elapsedSeconds, initCamera, liveTranscript, session, startSpeechRecognition, transcript])
-
-  const sendTranscript = useCallback(async () => {
-    if (!session?._id) return
-    const text = transcript || liveTranscript || draftTranscript
-    if (!text.trim()) {
+  const submitTranscript = useCallback(async (text) => {
+    if (!session?._id || !componentActiveRef.current || sessionEndedRef.current || isRecording || answerSubmissionRef.current) return
+    const answerText = String(text || '').trim()
+    if (!answerText) {
       setAssistantNote('Please record or type an answer before sending it.')
       return
     }
 
+    answerSubmissionRef.current = true
+    setIsSubmittingAnswer(true)
     try {
-      setTranscript(text)
-      socketRef.current?.emit('interview:transcript', {
-        sessionId: session._id,
-        transcript: text,
-        questionId: currentQuestion?.id,
-        cameraMetrics,
-      })
-      setRealTimeStatus('Answer submitted for real-time evaluation.')
       setAssistantNote('AI interviewer is analyzing your response and preparing the next question.')
-      setDraftTranscript('')
+      const response = await api.post(`/api/mock-interviews/${session._id}/transcript`, {
+        answerId: createAnswerId(),
+        transcript: answerText,
+        questionId: currentQuestion?.id,
+      })
+      applyAnswerResult(response.data.data || response.data)
     } catch (error) {
       console.error(error)
+      toast.error(error.response?.data?.message || 'Unable to submit your answer.')
+    } finally {
+      answerSubmissionRef.current = false
+      if (componentActiveRef.current) setIsSubmittingAnswer(false)
     }
-  }, [cameraMetrics, currentQuestion?.id, draftTranscript, liveTranscript, session, transcript])
+  }, [applyAnswerResult, currentQuestion?.id, isRecording, session, toast])
+
+  const sendTranscript = useCallback(() => {
+    return submitTranscript(draftTranscript || liveTranscript || transcript)
+  }, [draftTranscript, liveTranscript, submitTranscript, transcript])
 
   const nextQuestion = useCallback(() => {
-    if (!session?._id) return
-    socketRef.current?.emit('interview:transcript', {
-      sessionId: session._id,
-      transcript: transcript || liveTranscript || draftTranscript || 'No response submitted.',
-      questionId: currentQuestion?.id,
-      cameraMetrics,
-    })
-  }, [cameraMetrics, currentQuestion?.id, draftTranscript, liveTranscript, session, transcript])
+    return submitTranscript(draftTranscript || liveTranscript || transcript || 'No response submitted.')
+  }, [draftTranscript, liveTranscript, submitTranscript, transcript])
 
   const endInterview = useCallback(async () => {
-    if (!session?._id) return
+    if (!session?._id || endingRef.current) return
+    endingRef.current = true
+    sessionEndedRef.current = true
+    setSessionEnding(true)
+    setMediaStopped(true)
+    setIsRecording(false)
+    setAudioStatus('Media stopped. Saving interview...')
+    cleanupMedia()
     try {
-      socketRef.current?.emit('interview:end', { sessionId: session._id })
       const response = await api.post(`/api/mock-interviews/${session._id}/end`)
       const payload = response.data.data || response.data
+      if (!componentActiveRef.current) return
       setEndedSession(payload.session)
       setSession(payload.session)
       setSessionEnded(true)
     } catch (error) {
       console.error(error)
+      if (componentActiveRef.current) {
+        toast.error(error.response?.data?.message || 'Interview media is stopped, but completion was not confirmed. Select End Interview to retry.')
+        setAssistantNote('Media is stopped. Retry End Interview to confirm the saved report.')
+      }
+    } finally {
+      endingRef.current = false
+      if (componentActiveRef.current) setSessionEnding(false)
     }
-  }, [session])
+  }, [cleanupMedia, session, toast])
 
   const startInterview = async (event) => {
     event.preventDefault()
     setLoadingSession(true)
+    componentActiveRef.current = true
+    sessionEndedRef.current = false
+    resetTranscriptState()
+    setElapsedSeconds(0)
     console.log('[mock-interview:start] submit clicked', {
       interviewType: form.interviewType,
       role: form.role,
@@ -435,6 +530,7 @@ export default function MockInterview() {
         experienceLevel: form.experienceLevel,
         weakAreas,
       })
+      if (!componentActiveRef.current) return
 
       console.log('[mock-interview:start] API response', {
         status: response.status,
@@ -461,12 +557,15 @@ export default function MockInterview() {
       setAssistantNote(nextSession?.questions?.[0]?.question || 'AI interviewer is preparing the first question.')
       attachSocket(nextSession)
       await loadFaceModels()
+      if (!componentActiveRef.current || sessionEndedRef.current) return
       try {
-        await initCamera()
+        const media = await initCamera()
+        if (!componentActiveRef.current || sessionEndedRef.current) return
         setModelStatus('camera ready')
-        setAudioStatus('Camera and microphone ready')
+        setAudioStatus(media.audioStream ? 'Camera and microphone ready' : 'Camera ready; microphone unavailable')
         startCameraLoop()
       } catch (cameraError) {
+        if (!componentActiveRef.current || sessionEndedRef.current) return
         console.warn('Camera/microphone unavailable, continuing in text mode.', cameraError)
         toast.error('Camera or microphone unavailable. You can continue in text mode.')
         setModelStatus('camera unavailable - text mode')
@@ -476,11 +575,12 @@ export default function MockInterview() {
       if (elapsedIntervalRef.current) clearInterval(elapsedIntervalRef.current)
       elapsedIntervalRef.current = setInterval(() => setElapsedSeconds(Math.floor((Date.now() - interviewStartedAtRef.current) / 1000)), 1000)
     } catch (error) {
+      if (!componentActiveRef.current) return
       console.error('[mock-interview:start] failed', error)
       toast.error('Unable to start the mock interview. Please try again.')
       setAssistantNote('Failed to start the interview session.')
     } finally {
-      setLoadingSession(false)
+      if (componentActiveRef.current) setLoadingSession(false)
     }
   }
 
@@ -524,14 +624,24 @@ export default function MockInterview() {
   }, [currentQuestion?.question, isRecording, loadingModels, loadingSession, modelStatus, session])
 
   useEffect(() => {
-    return () => {
-      if (elapsedIntervalRef.current) clearInterval(elapsedIntervalRef.current)
-      if (cameraLoopRef.current) clearInterval(cameraLoopRef.current)
-      if (socketRef.current) socketRef.current.disconnect()
-      stopSpeechRecognition()
-      stopCamera()
+    componentActiveRef.current = true
+    const handlePageHide = () => {
+      componentActiveRef.current = false
+      cleanupMedia()
     }
-  }, [stopCamera, stopSpeechRecognition])
+    const handlePageShow = () => {
+      if (!sessionEndedRef.current) componentActiveRef.current = true
+    }
+    window.addEventListener('pagehide', handlePageHide)
+    window.addEventListener('pageshow', handlePageShow)
+
+    return () => {
+      componentActiveRef.current = false
+      window.removeEventListener('pagehide', handlePageHide)
+      window.removeEventListener('pageshow', handlePageShow)
+      cleanupMedia()
+    }
+  }, [cleanupMedia])
 
   const combinedTranscript = useMemo(() => [liveTranscript, transcript, draftTranscript].filter(Boolean).join('\n').trim(), [draftTranscript, liveTranscript, transcript])
 
@@ -589,7 +699,7 @@ export default function MockInterview() {
             <span className="text-sm text-slate-500">The AI interviewer will ask the first question automatically.</span>
           </div>
         </form>
-      ) : (
+      ) : !sessionEnded ? (
         <div className="grid gap-6 xl:grid-cols-[1.45fr_0.85fr]">
           <div className="space-y-6">
             <WebcamMonitor
@@ -639,9 +749,13 @@ export default function MockInterview() {
             onNext={nextQuestion}
             onEnd={endInterview}
             onDraftTranscriptChange={setDraftTranscript}
+            isEnding={sessionEnding}
+            mediaStopped={mediaStopped}
+            isSubmittingAnswer={isSubmittingAnswer}
+            onMicrophoneCleanupReady={registerMicrophoneCleanup}
           />
         </div>
-      )}
+      ) : null}
 
       {sessionEnded && endedSession ? (
         <section className="grid gap-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm lg:grid-cols-2 premium-card">

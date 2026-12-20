@@ -1,6 +1,7 @@
-import React, {useEffect, useState, useRef} from 'react'
+import React, { useCallback, useEffect, useState, useRef } from 'react'
+import { cleanupInterviewMedia } from '../utils/interviewMediaCleanup.mjs'
 
-export default function MicrophoneTest() {
+export default function MicrophoneTest({ onCleanupReady }) {
   const [devices, setDevices] = useState([])
   const [selected, setSelected] = useState('')
   const [status, setStatus] = useState('idle')
@@ -8,20 +9,45 @@ export default function MicrophoneTest() {
   const audioRef = useRef(null)
   const recorderRef = useRef(null)
   const streamRef = useRef(null)
+  const activeRef = useRef(true)
+  const timerRef = useRef(null)
+  const timerResolveRef = useRef(null)
+  const cleanupResources = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current)
+    timerRef.current = null
+    timerResolveRef.current?.()
+    timerResolveRef.current = null
+    cleanupInterviewMedia({
+      streams: [streamRef.current],
+      recorder: recorderRef.current,
+    })
+    streamRef.current = null
+    recorderRef.current = null
+  }, [])
 
   useEffect(() => {
+    activeRef.current = true
+    onCleanupReady?.(cleanupResources)
     async function load() {
       try {
         const list = await navigator.mediaDevices.enumerateDevices()
+        if (!activeRef.current) return
         const inputs = list.filter(d => d.kind === 'audioinput')
         setDevices(inputs)
         if (inputs[0]) setSelected(inputs[0].deviceId)
       } catch (err) {
-        setError(err.message || String(err))
+        if (activeRef.current) setError(err.message || String(err))
       }
     }
     load()
-  }, [])
+
+    return () => {
+      activeRef.current = false
+      cleanupResources()
+      onCleanupReady?.(null)
+      if (audioRef.current?.src) URL.revokeObjectURL(audioRef.current.src)
+    }
+  }, [cleanupResources, onCleanupReady])
 
   async function testMic() {
     setError(null)
@@ -29,28 +55,44 @@ export default function MicrophoneTest() {
     try {
       const constraints = selected ? { audio: { deviceId: { exact: selected } } } : { audio: true }
       const stream = await navigator.mediaDevices.getUserMedia(constraints)
+      if (!activeRef.current) {
+        stream.getTracks().forEach(t => t.stop())
+        return
+      }
       streamRef.current = stream
       const recorder = new MediaRecorder(stream)
+      recorderRef.current = recorder
       const chunks = []
       recorder.ondataavailable = (e) => chunks.push(e.data)
       recorder.onstop = () => {
-        const blob = new Blob(chunks, { type: chunks[0]?.type || 'audio/webm' })
-        const url = URL.createObjectURL(blob)
-        if (audioRef.current) audioRef.current.src = url
-        // cleanup
         stream.getTracks().forEach(t => t.stop())
         streamRef.current = null
+        recorderRef.current = null
+        if (!activeRef.current) return
+        const blob = new Blob(chunks, { type: chunks[0]?.type || 'audio/webm' })
+        const url = URL.createObjectURL(blob)
+        if (audioRef.current) {
+          if (audioRef.current.src) URL.revokeObjectURL(audioRef.current.src)
+          audioRef.current.src = url
+        }
         setStatus('idle')
       }
       recorder.start()
       setStatus('recording')
-      // record 3 seconds
-      await new Promise(r => setTimeout(r, 3000))
+      await new Promise((resolve) => {
+        timerResolveRef.current = resolve
+        timerRef.current = setTimeout(resolve, 3000)
+      })
+      timerRef.current = null
+      timerResolveRef.current = null
+      if (!activeRef.current) return
       recorder.stop()
       setStatus('processing')
     } catch (err) {
-      setError(err.name ? `${err.name}: ${err.message}` : String(err))
-      setStatus('error')
+      if (activeRef.current) {
+        setError(err.name ? `${err.name}: ${err.message}` : String(err))
+        setStatus('error')
+      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach(t => t.stop())
         streamRef.current = null
@@ -70,7 +112,7 @@ export default function MicrophoneTest() {
       </div>
 
       <div className="mt-3 flex gap-2">
-        <button onClick={testMic} className="rounded-xl bg-indigo-600 px-3 py-2 text-white">Test Microphone</button>
+        <button disabled={['requesting', 'recording', 'processing'].includes(status)} onClick={testMic} className="rounded-xl bg-indigo-600 px-3 py-2 text-white disabled:cursor-not-allowed disabled:opacity-50">Test Microphone</button>
         <div className="text-sm text-slate-600">Status: <span className="font-medium text-slate-900">{status}</span></div>
       </div>
 

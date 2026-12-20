@@ -9,6 +9,7 @@ const mockQuestionSchema = new mongoose.Schema({
 }, { _id: false });
 
 const transcriptSchema = new mongoose.Schema({
+  answerId: { type: String },
   role: { type: String, enum: ['interviewer', 'candidate', 'system'], required: true },
   text: { type: String, required: true },
   timestamp: { type: Date, default: Date.now },
@@ -26,6 +27,7 @@ const cameraMetricSchema = new mongoose.Schema({
 }, { _id: false });
 
 const audioMetricSchema = new mongoose.Schema({
+  answerId: { type: String },
   timestamp: { type: Date, default: Date.now },
   transcript: { type: String, default: '' },
   wordsPerMinute: { type: Number, default: 0 },
